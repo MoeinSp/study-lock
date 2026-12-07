@@ -15,6 +15,7 @@ from jalali import (  # noqa: E402
 )
 from store import DEFAULT_SETTINGS, Store, pause_secs, session_net  # noqa: E402
 from api import Api  # noqa: E402
+import paths as app_paths  # noqa: E402
 
 
 class JalaliTests(unittest.TestCase):
@@ -132,6 +133,28 @@ class StoreTests(unittest.TestCase):
         item = self.store.pop_undo()
         self.assertEqual(item["type"], "session")
         self.assertIsNone(self.store.pop_undo())
+
+
+class PathsTests(unittest.TestCase):
+    def test_portable_data_dir(self):
+        os.environ.pop("STUDYLOCK_INSTALLED", None)
+        os.environ["STUDYLOCK_PORTABLE"] = "1"
+        try:
+            d = app_paths.data_dir()
+            self.assertTrue(d.endswith("data") or d.replace("\\", "/").endswith("/data"))
+            self.assertNotIn("AppData\\Local\\StudyLock", d.replace("/", "\\"))
+        finally:
+            os.environ.pop("STUDYLOCK_PORTABLE", None)
+
+    def test_installed_data_dir(self):
+        os.environ["STUDYLOCK_INSTALLED"] = "1"
+        os.environ.pop("STUDYLOCK_PORTABLE", None)
+        try:
+            d = app_paths.data_dir()
+            self.assertIn("StudyLock", d)
+            self.assertTrue(os.path.isdir(d))
+        finally:
+            os.environ.pop("STUDYLOCK_INSTALLED", None)
 
 
 class ApiTests(unittest.TestCase):

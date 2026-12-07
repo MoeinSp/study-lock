@@ -691,9 +691,11 @@ const pages = {
         </div>
         <div class="card">
           <h3>داده‌ها</h3>
-          <p class="muted">مسیر فایل داده:</p>
+          <p class="muted">مسیر فایل داده (بعد از نصب در LocalAppData ذخیره می‌شود):</p>
           <p style="word-break:break-all;font-size:.85rem">${esc(g.data_path)}</p>
-          <button class="btn ghost mt" id="open-data">باز کردن پوشه داده</button>
+          <div class="flex mt" style="flex-wrap:wrap">
+            <button class="btn ghost" id="open-data">باز کردن پوشه داده</button>
+          </div>
         </div>
       </div>`;
     $("#s-theme").onchange = e => applyTheme(e.target.checked ? "light" : "dark");

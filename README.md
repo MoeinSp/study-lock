@@ -37,14 +37,34 @@ run.bat
 python app\main.py
 ```
 
-## ساخت فایل اجرایی پرتابل
+## نصب روی ویندوز (پیشنهادی)
+
+1. فایل `StudyLock-Setup-1.0.0.exe` را از [Releases](https://github.com/MoeinSp/study-lock/releases) دانلود کن
+2. ویزارد نصب را طی کن (مسیر، شورتکات دسکتاپ، منوی استارت)
+3. از شورتکات **Study Lock** برنامه را باز کن
+4. حذف نصب از Settings → Apps یا Uninstall در منوی استارت
+
+داده مطالعه بعد از نصب اینجا ذخیره می‌شود:
+
+`%LocalAppData%\StudyLock\data`
+
+## ساخت نصب‌کننده و نسخه پرتابل
+
+پیش‌نیاز: Python + [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`)
 
 ```bat
-pip install -r requirements.txt
-pyinstaller build.spec
+build_all.bat
 ```
 
-خروجی در `dist\StudyLock\` است. کل پوشه را کپی کن و `StudyLock.exe` را اجرا کن — نیازی به نصب Python نیست.
+خروجی‌ها:
+- `dist\StudyLock-Setup-1.0.0.exe` — نصب‌کننده کامل با شورتکات
+- `dist\StudyLock\StudyLock.exe` — نسخه پرتابل
+
+شورتکات برای نسخه پرتابل:
+
+```bat
+powershell -ExecutionPolicy Bypass -File installer\create-portable-shortcut.ps1
+```
 
 ## ساختار
 

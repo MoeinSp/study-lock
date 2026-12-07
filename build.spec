@@ -47,6 +47,7 @@ exe = EXE(
     upx=True,
     console=False,
     disable_windowed_traceback=False,
+    icon='installer/assets/studylock.ico',
 )
 
 coll = COLLECT(
