@@ -32,6 +32,12 @@ async function ready() {
   $("#theme-toggle").onclick = toggleThemeQuick;
   $("#undo-btn").onclick = doUndo;
   $("#break-skip").onclick = skipBreak;
+  $("#win-min").onclick = () => api.window_minimize();
+  $("#win-max").onclick = () => api.window_toggle_maximize();
+  $("#win-close").onclick = async () => {
+    const r = await api.window_close();
+    if (!r.ok) toast(r.error || "الان نمی‌شود بست", "err");
+  };
   bindShortcuts();
 
   window.__lockTick = onLockTick;

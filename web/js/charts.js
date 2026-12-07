@@ -9,12 +9,12 @@ window.Charts = {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const style = getComputedStyle(document.documentElement);
-    const card2 = style.getPropertyValue("--card2").trim() || "#1c2944";
-    const accent = style.getPropertyValue("--accent").trim() || "#3d8bfd";
-    const green = style.getPropertyValue("--green").trim() || "#2fd48a";
-    const muted = style.getPropertyValue("--muted").trim() || "#8b9bb8";
-    const text = style.getPropertyValue("--text").trim() || "#e8eefc";
-    const orange = style.getPropertyValue("--orange").trim() || "#f0a33a";
+    const card2 = style.getPropertyValue("--panel-2").trim() || style.getPropertyValue("--card2").trim() || "#182433";
+    const accent = style.getPropertyValue("--accent").trim() || "#3ec6b2";
+    const green = style.getPropertyValue("--green").trim() || "#3dd68c";
+    const muted = style.getPropertyValue("--muted").trim() || "#8b9aab";
+    const text = style.getPropertyValue("--text").trim() || "#eef3f8";
+    const orange = style.getPropertyValue("--orange").trim() || "#f0a04b";
     const pad = 12, top = 22, bottom = H - 40;
     const vals = week.map(d => d.seconds);
     const mx = Math.max(...vals, goal || 0, 1800) * 1.1;
@@ -61,7 +61,7 @@ window.Charts = {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const style = getComputedStyle(document.documentElement);
-    const card2 = style.getPropertyValue("--card2").trim();
+    const card2 = style.getPropertyValue("--panel-2").trim() || style.getPropertyValue("--card2").trim();
     const green = style.getPropertyValue("--green").trim();
     const orange = style.getPropertyValue("--orange").trim();
     const muted = style.getPropertyValue("--muted").trim();

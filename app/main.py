@@ -3,7 +3,6 @@
 import os
 import sys
 
-# ensure app package dir on path
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
@@ -26,21 +25,23 @@ def main():
         "Study Lock",
         url=index,
         js_api=api,
-        width=1200,
-        height=800,
-        min_size=(980, 640),
-        background_color="#0c1220",
+        width=1240,
+        height=820,
+        min_size=(960, 640),
+        background_color="#0a0f16",
         text_select=True,
+        frameless=True,
+        easy_drag=False,
+        maximized=False,
     )
     api.set_window(window)
 
     def on_closing():
         if api.lock.active:
-            return False  # prevent close while locked
+            return False
         return True
 
     window.events.closing += on_closing
-
     webview.start(debug=bool(os.environ.get("STUDYLOCK_DEBUG")))
 
 

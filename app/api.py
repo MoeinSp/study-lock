@@ -42,7 +42,38 @@ class Api:
 
     def set_window(self, window):
         self.window = window
+        self._maximized = False
         self._start_reminder_loop()
+
+    # ---------- window chrome ----------
+    def window_minimize(self):
+        if self.window:
+            self.window.minimize()
+        return {"ok": True}
+
+    def window_toggle_maximize(self):
+        if not self.window:
+            return {"ok": False}
+        try:
+            if self._maximized:
+                self.window.restore()
+                self._maximized = False
+            else:
+                self.window.maximize()
+                self._maximized = True
+        except Exception:
+            try:
+                self.window.toggle_fullscreen()
+            except Exception:
+                pass
+        return {"ok": True, "maximized": self._maximized}
+
+    def window_close(self):
+        if self.lock.active:
+            return {"ok": False, "error": "تا پایان جلسه قفل نمی‌شود بست"}
+        if self.window:
+            self.window.destroy()
+        return {"ok": True}
 
     # ---------- helpers ----------
     def _eval(self, js):
