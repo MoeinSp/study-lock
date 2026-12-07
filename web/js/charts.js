@@ -69,7 +69,7 @@ window.Charts = {
     const pad = 14;
     const h0 = hours.h0, h1 = hours.h1;
     const now = Date.now() / 1000;
-    const day0 = new Date(); day0.setHours(0,0,0,0);
+    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
     const d0 = day0.getTime() / 1000;
     const t0 = d0 + h0 * 3600, t1 = d0 + h1 * 3600;
     const X = t => pad + ((Math.min(t1, Math.max(t0, t)) - t0) / (t1 - t0)) * (W - 2 * pad);
@@ -103,6 +103,14 @@ window.Charts = {
     const xn = X(now);
     ctx.strokeStyle = red; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(xn, 8); ctx.lineTo(xn, 50); ctx.stroke();
+  },
+
+  setRing(el, pct) {
+    if (!el) return;
+    const c = 2 * Math.PI * 52;
+    const p = Math.max(0, Math.min(1, pct));
+    el.style.strokeDasharray = String(c);
+    el.style.strokeDashoffset = String(c * (1 - p));
   },
 };
 

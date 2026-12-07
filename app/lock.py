@@ -39,7 +39,7 @@ class LockEngine:
         self._lock = threading.Lock()
 
     def start(self, subject, minutes, windows, mon_index=0, turn_off_others=False,
-              plan_id=None):
+              plan_id=None, notes=""):
         with self._lock:
             if self.active:
                 return {"ok": False, "error": "جلسه فعال است"}
@@ -68,6 +68,7 @@ class LockEngine:
                 "windows": [t for _, t in allowed],
                 "pauses": [],
                 "result": None,
+                "notes": (notes or "").strip(),
             }
             self.store.sessions.append(self.cur)
             self.store.save()

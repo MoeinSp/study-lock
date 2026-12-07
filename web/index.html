@@ -8,39 +8,72 @@
 </head>
 <body>
   <div id="app">
-    <!-- Main shell -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <div class="brand-mark"></div>
+        <div class="brand-mark" aria-hidden="true"></div>
         <div>
           <h1>Study Lock</h1>
           <p>تمرکز، برنامه، پیشرفت</p>
         </div>
       </div>
-      <nav class="nav">
-        <button data-page="dashboard" class="nav-btn active">داشبورد</button>
-        <button data-page="start" class="nav-btn">شروع مطالعه</button>
-        <button data-page="planner" class="nav-btn">برنامه‌ریزی</button>
-        <button data-page="history" class="nav-btn">تاریخچه</button>
-        <button data-page="stats" class="nav-btn">آمار</button>
-        <button data-page="settings" class="nav-btn">تنظیمات</button>
+      <nav class="nav" aria-label="منوی اصلی">
+        <button data-page="dashboard" class="nav-btn active" title="1">
+          <span class="nav-ico" aria-hidden="true">⌂</span><span>داشبورد</span><kbd>1</kbd>
+        </button>
+        <button data-page="start" class="nav-btn" title="2">
+          <span class="nav-ico" aria-hidden="true">▶</span><span>شروع مطالعه</span><kbd>2</kbd>
+        </button>
+        <button data-page="planner" class="nav-btn" title="3">
+          <span class="nav-ico" aria-hidden="true">▦</span><span>برنامه‌ریزی</span><kbd>3</kbd>
+        </button>
+        <button data-page="history" class="nav-btn" title="4">
+          <span class="nav-ico" aria-hidden="true">◷</span><span>تاریخچه</span><kbd>4</kbd>
+        </button>
+        <button data-page="stats" class="nav-btn" title="5">
+          <span class="nav-ico" aria-hidden="true">◈</span><span>آمار</span><kbd>5</kbd>
+        </button>
+        <button data-page="settings" class="nav-btn" title="6">
+          <span class="nav-ico" aria-hidden="true">⚙</span><span>تنظیمات</span><kbd>6</kbd>
+        </button>
       </nav>
+      <div class="sidebar-tools">
+        <button class="tool-btn" id="theme-toggle" title="تغییر تم">☾ تم</button>
+        <button class="tool-btn" id="undo-btn" title="Ctrl+Z">↶ بازگردانی</button>
+      </div>
       <div class="sidebar-foot">
         <span id="today-j"></span>
+        <span class="hint">میانبر: ۱–۶ · Ctrl+Enter شروع</span>
       </div>
     </aside>
-    <main class="content" id="content"></main>
+    <main class="content" id="content" tabindex="-1"></main>
   </div>
 
-  <!-- Lock / timer overlay mode -->
-  <div id="timer" class="timer-shell hidden"></div>
+  <div id="timer" class="timer-shell hidden" role="dialog" aria-label="تایمر قفل"></div>
 
-  <!-- Modal -->
-  <div id="modal" class="modal hidden">
+  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <h3 id="modal-title"></h3>
       <p id="modal-body"></p>
-      <button id="modal-ok" class="btn primary">باشه</button>
+      <div class="modal-actions" id="modal-actions">
+        <button id="modal-ok" class="btn primary">باشه</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="break-overlay" class="break-overlay hidden">
+    <div class="break-card">
+      <div class="break-label">استراحت</div>
+      <div class="break-clock" id="break-clock">05:00</div>
+      <p class="muted">چشم‌ها را استراحت بده، کمی آب بنوش.</p>
+      <div class="ring-wrap">
+        <svg viewBox="0 0 120 120" class="ring">
+          <circle cx="60" cy="60" r="52" class="ring-bg"></circle>
+          <circle cx="60" cy="60" r="52" class="ring-fg" id="break-ring"></circle>
+        </svg>
+      </div>
+      <button class="btn ghost" id="break-skip">رد کردن استراحت</button>
     </div>
   </div>
 

@@ -59,13 +59,19 @@ class Api:
 
     def _on_finish(self, result, msg, session, net):
         self._restore_main_window()
+        pomo = self.store.settings.get("pomodoro") or {}
+        break_min = int(pomo.get("break") or 5)
+        offer_break = bool(self.store.settings.get("auto_break", True)) and result == "completed"
         payload = json.dumps({
             "result": result,
             "msg": msg,
             "subject": session.get("subject"),
+            "session_id": session.get("id"),
             "net": net,
             "net_text": dur(net),
             "pauses": len(session.get("pauses") or []),
+            "offer_break": offer_break,
+            "break_min": break_min,
         }, ensure_ascii=False)
         self._eval(f"window.__lockFinished && window.__lockFinished({payload})")
 
@@ -182,6 +188,9 @@ class Api:
         for p in self.store.plans_on(iso):
             plans.append(self._plan_view(p))
 
+        week_secs = self.store.week_total(today)
+        weekly_goal = int(self.store.settings.get("weekly_goal") or 900) * 60
+        tip = self._daily_tip(today)
         return {
             "date_j": jfmt(today),
             "total": total,
@@ -197,7 +206,29 @@ class Api:
             "week": week,
             "plans": plans,
             "timeline_hours": self._timeline_hours(ss),
+            "focus_score": self.store.focus_score(iso),
+            "week_total": week_secs,
+            "week_total_text": dur(week_secs),
+            "weekly_goal": weekly_goal,
+            "weekly_goal_text": dur(weekly_goal),
+            "week_goal_pct": int((week_secs / weekly_goal * 100) if weekly_goal else 0),
+            "streak": self.store.streak(),
+            "favorites": self.store.data.get("favorites") or [],
+            "tip": tip,
+            "can_undo": bool(self.store._undo),
         }
+
+    def _daily_tip(self, day):
+        tips = [
+            "قبل از شروع، فقط یک هدف مشخص برای این جلسه بنویس.",
+            "موبایل را از دسترس دور کن؛ حتی سایلنت هم وسوسه می‌آورد.",
+            "استپ کوتاه با دلیل بهتر از حواس‌پرتی بی‌برنامه است.",
+            "بعد از هر جلسه یک جمله خلاصه از چیزی که یاد گرفتی بنویس.",
+            "پنجره‌های مجاز را کم نگه دار تا قفل واقعاً کمک کند.",
+            "هدف روزانه را واقع‌بینانه بچین تا streak نشکند.",
+            "اگر خسته‌ای، جلسه کوتاه‌تر با تمرکز بالاتر بهتر است.",
+        ]
+        return tips[day.toordinal() % len(tips)]
 
     def _timeline_hours(self, ss):
         if not ss:
@@ -240,12 +271,14 @@ class Api:
         pomo = self.store.settings.get("pomodoro") or DEFAULT_SETTINGS["pomodoro"]
         return {
             "subjects": self.store.subjects(),
+            "favorites": self.store.data.get("favorites") or [],
             "default_min": pre.get("minutes", self.store.settings["default_min"]),
             "subject": pre.get("subject", ""),
             "plan_id": pre.get("plan_id"),
             "windows": w32.list_windows(),
             "monitors": w32.list_monitors(),
             "pomodoro": pomo,
+            "notes": "",
         }
 
     def start_session(self, payload):
@@ -257,8 +290,9 @@ class Api:
         mon_index = int(payload.get("mon_index") or 0)
         turn_off = bool(payload.get("turn_off_others"))
         plan_id = payload.get("plan_id")
+        notes = payload.get("notes", "")
         result = self.lock.start(
-            subject, minutes, windows, mon_index, turn_off, plan_id
+            subject, minutes, windows, mon_index, turn_off, plan_id, notes
         )
         if result.get("ok"):
             self._enter_timer_window(result["timer_geom"])
@@ -352,7 +386,30 @@ class Api:
 
     def delete_plan(self, plan_id):
         self.store.delete_plan(plan_id)
-        return {"ok": True}
+        return {"ok": True, "can_undo": True}
+
+    def edit_plan(self, payload):
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        plan_id = payload.get("id")
+        subject = (payload.get("subject") or "").strip()
+        t = en(payload.get("time") or "").strip()
+        m = re.match(r"^(\d{1,2})[:.](\d{2})$", t)
+        if not subject:
+            return {"ok": False, "error": "اسم درس را بنویس"}
+        if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+            return {"ok": False, "error": "ساعت را مثل 14:30 بنویس"}
+        try:
+            mins = int(en(str(payload.get("minutes"))))
+            assert 1 <= mins <= 600
+        except Exception:
+            return {"ok": False, "error": "مدت درست نیست"}
+        plan = self.store.edit_plan(
+            plan_id, subject, f"{int(m.group(1)):02d}:{m.group(2)}", mins
+        )
+        if not plan:
+            return {"ok": False, "error": "برنامه پیدا نشد"}
+        return {"ok": True, "plan": self._plan_view(plan)}
 
     def copy_plan_to_tomorrow(self, day_iso):
         d = dt.date.fromisoformat(day_iso)
@@ -417,6 +474,7 @@ class Api:
             sessions.append({
                 "id": s["id"],
                 "subject": s.get("subject", ""),
+                "notes": s.get("notes") or "",
                 "result_text": txt,
                 "result_color": col,
                 "pauses_count": len(pauses),
@@ -434,7 +492,40 @@ class Api:
         if self.lock.cur and self.lock.cur.get("id") == session_id:
             return {"ok": False, "error": "جلسه فعال را نمی‌شود حذف کرد"}
         self.store.delete_session(session_id)
-        return {"ok": True}
+        return {"ok": True, "can_undo": True}
+
+    def undo_last(self):
+        item = self.store.apply_undo()
+        if not item:
+            return {"ok": False, "error": "چیزی برای بازگردانی نیست"}
+        return {"ok": True, "type": item["type"], "can_undo": bool(self.store._undo)}
+
+    def update_session_notes(self, session_id, notes):
+        ok = self.store.update_notes(session_id, notes or "")
+        return {"ok": ok}
+
+    def search_history(self, query):
+        hits = self.store.search_sessions(query)
+        out = []
+        for s in hits:
+            end = s.get("end") or time.time()
+            txt, col = RESULTS.get(s.get("result"), RESULTS[None])
+            out.append({
+                "id": s["id"],
+                "subject": s.get("subject", ""),
+                "notes": s.get("notes", ""),
+                "date": day_of(s["start"]),
+                "date_j": jfmt(dt.date.fromisoformat(day_of(s["start"])), False),
+                "range": f"{hm(s['start'])} تا {hm(end)}",
+                "net_text": dur(session_net(s)),
+                "result_text": txt,
+                "result_color": col,
+            })
+        return {"query": query, "sessions": out}
+
+    def toggle_favorite(self, subject):
+        favs = self.store.toggle_favorite(subject)
+        return {"ok": True, "favorites": favs}
 
     # ---------- stats ----------
     def get_stats(self):
@@ -512,12 +603,19 @@ class Api:
         st["goal"] = goal
         st["default_min"] = dm
         st["exit_phrase"] = phrase
+        if "weekly_goal" in payload:
+            try:
+                st["weekly_goal"] = max(30, int(en(str(payload.get("weekly_goal")))))
+            except Exception:
+                return {"ok": False, "error": "هدف هفتگی درست نیست"}
         if "theme" in payload:
             st["theme"] = payload["theme"]
         if "sound_enabled" in payload:
             st["sound_enabled"] = bool(payload["sound_enabled"])
         if "reminders" in payload:
             st["reminders"] = bool(payload["reminders"])
+        if "auto_break" in payload:
+            st["auto_break"] = bool(payload["auto_break"])
         if "reminder_minutes" in payload:
             st["reminder_minutes"] = max(1, min(60, int(payload["reminder_minutes"])))
         if "pomodoro" in payload:

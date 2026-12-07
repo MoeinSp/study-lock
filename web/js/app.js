@@ -2,83 +2,219 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const faNum = n => String(n).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const CIRC = 2 * Math.PI * 52;
 
 let api = null;
-let state = { page: "dashboard", theme: "dark", planDay: null, histDay: null, settings: {} };
+let state = {
+  page: "dashboard", theme: "dark", planDay: null, histDay: null,
+  settings: {}, canUndo: false,
+};
 let lockUI = { pauseForm: false };
+let breakTimer = null;
 
 async function ready() {
   await new Promise(r => {
     if (window.pywebview?.api) return r();
     window.addEventListener("pywebviewready", r);
-    // fallback for browser preview
     setTimeout(r, 800);
   });
   api = window.pywebview?.api;
   if (!api) {
-    $("#content").innerHTML = `<div class="card"><p>این اپ باید از طریق StudyLock اجرا شود.</p></div>`;
+    $("#content").innerHTML = emptyState("اپ را با StudyLock.exe یا run.bat اجرا کن", "⚠");
     return;
   }
+  $("#content").innerHTML = `<div class="skeleton"></div><div class="skeleton mt"></div>`;
   const boot = await api.get_bootstrap();
   state.settings = boot.settings || {};
   applyTheme(state.settings.theme || "dark");
   $("#today-j").textContent = boot.today_j || "";
   $$(".nav-btn").forEach(b => b.addEventListener("click", () => navigate(b.dataset.page)));
-  $("#modal-ok").onclick = () => $("#modal").classList.add("hidden");
+  $("#theme-toggle").onclick = toggleThemeQuick;
+  $("#undo-btn").onclick = doUndo;
+  $("#break-skip").onclick = skipBreak;
+  bindShortcuts();
 
   window.__lockTick = onLockTick;
   window.__lockFinished = onLockFinished;
 
-  if (boot.lock_active && boot.lock_state) {
-    showTimer(boot.lock_state);
-  } else {
-    navigate("dashboard");
-  }
+  if (boot.lock_active && boot.lock_state) showTimer(boot.lock_state);
+  else navigate("dashboard");
 }
 
 function applyTheme(theme) {
   state.theme = theme;
   document.documentElement.setAttribute("data-theme", theme);
+  const btn = $("#theme-toggle");
+  if (btn) btn.textContent = theme === "light" ? "☀ تم" : "☾ تم";
+}
+
+async function toggleThemeQuick() {
+  const next = state.theme === "light" ? "dark" : "light";
+  applyTheme(next);
+  const st = state.settings || {};
+  try {
+    const r = await api.save_settings({
+      goal: st.goal || 180,
+      default_min: st.default_min || 45,
+      exit_phrase: st.exit_phrase || "I give up and stop studying",
+      theme: next,
+      sound_enabled: st.sound_enabled !== false,
+      reminders: st.reminders !== false,
+      reminder_minutes: st.reminder_minutes || 5,
+      weekly_goal: st.weekly_goal || 900,
+      auto_break: st.auto_break !== false,
+      pomodoro: st.pomodoro || { work: 25, break: 5, mode: "classic" },
+    });
+    if (r.ok) state.settings = r.settings;
+    toast(next === "light" ? "تم روشن فعال شد" : "تم تاریک فعال شد");
+  } catch (_) { /* theme still applied locally */ }
 }
 
 function navigate(page) {
+  if ($("#timer") && !$("#timer").classList.contains("hidden")) return;
   state.page = page;
   $$(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === page));
   const fn = pages[page];
   if (fn) fn();
+  $("#content")?.focus?.({ preventScroll: true });
 }
 
-function showModal(title, body) {
+function bindShortcuts() {
+  document.addEventListener("keydown", e => {
+    if (e.target.matches("input, textarea, select")) return;
+    if ($("#timer") && !$("#timer").classList.contains("hidden")) return;
+    if ($("#break-overlay") && !$("#break-overlay").classList.contains("hidden")) return;
+    const map = { Digit1: "dashboard", Digit2: "start", Digit3: "planner",
+      Digit4: "history", Digit5: "stats", Digit6: "settings",
+      Numpad1: "dashboard", Numpad2: "start", Numpad3: "planner",
+      Numpad4: "history", Numpad5: "stats", Numpad6: "settings" };
+    if (map[e.code]) { e.preventDefault(); navigate(map[e.code]); }
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") { e.preventDefault(); doUndo(); }
+    if ((e.ctrlKey || e.metaKey) && e.code === "Enter" && state.page === "start") {
+      e.preventDefault(); startLock();
+    }
+  });
+}
+
+function toast(msg, kind = "ok") {
+  const host = $("#toast-host");
+  const el = document.createElement("div");
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  host.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+function showModal(title, body, actions) {
   $("#modal-title").textContent = title;
   $("#modal-body").textContent = body;
+  const box = $("#modal-actions");
+  box.innerHTML = "";
+  const list = actions || [{ label: "باشه", primary: true }];
+  list.forEach(a => {
+    const b = document.createElement("button");
+    b.className = `btn ${a.primary ? "primary" : a.danger ? "danger" : "ghost"}`;
+    b.textContent = a.label;
+    b.onclick = () => {
+      $("#modal").classList.add("hidden");
+      if (a.onClick) a.onClick();
+    };
+    box.appendChild(b);
+  });
   $("#modal").classList.remove("hidden");
+}
+
+function confirmModal(title, body) {
+  return new Promise(resolve => {
+    showModal(title, body, [
+      { label: "انصراف", onClick: () => resolve(false) },
+      { label: "تأیید", primary: true, onClick: () => resolve(true) },
+    ]);
+  });
 }
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
+}
+
+function emptyState(text, glyph = "◌") {
+  return `<div class="empty"><div class="glyph">${glyph}</div><p>${esc(text)}</p></div>`;
+}
+
+function formatShort(sec) {
+  const m = Math.floor(Math.max(0, sec) / 60);
+  const h = Math.floor(m / 60), mm = m % 60;
+  return faNum(`${h}:${String(mm).padStart(2, "0")}`);
+}
+
+function setRing(el, pct, color) {
+  if (!el) return;
+  const p = Math.max(0, Math.min(1, pct));
+  el.style.strokeDasharray = String(CIRC);
+  el.style.strokeDashoffset = String(CIRC * (1 - p));
+  if (color) el.style.stroke = color;
+}
+
+async function doUndo() {
+  const r = await api.undo_last();
+  if (!r.ok) return toast(r.error || "چیزی برای بازگردانی نیست", "err");
+  toast(r.type === "session" ? "جلسه بازگردانی شد" : "برنامه بازگردانی شد");
+  state.canUndo = r.can_undo;
+  navigate(state.page);
 }
 
 /* ---------- pages ---------- */
 const pages = {
   async dashboard() {
     const d = await api.get_dashboard();
+    state.canUndo = d.can_undo;
+    const scoreColor = d.focus_score >= 70 ? "var(--green)" : d.focus_score >= 40 ? "var(--accent)" : "var(--orange)";
     $("#content").innerHTML = `
       <div class="page-enter">
         <div class="header">
           <div>
             <h2>داشبورد</h2>
-            <div class="sub">${esc(d.date_j)}</div>
+            <div class="sub">${esc(d.date_j)} · استریک ${faNum(d.streak)} روز</div>
           </div>
           <button class="btn primary" id="go-start">شروع مطالعه</button>
         </div>
+
+        <div class="hero-goal card">
+          <div class="ring-wrap ring-lg">
+            <svg viewBox="0 0 120 120" class="ring">
+              <circle cx="60" cy="60" r="52" class="ring-bg"></circle>
+              <circle cx="60" cy="60" r="52" class="ring-fg" id="goal-ring"></circle>
+            </svg>
+            <div class="score-center" id="goal-pct">${faNum(Math.min(100, d.pct))}٪</div>
+          </div>
+          <div>
+            <div class="tip-box mb">
+              <div class="eyebrow">نکته امروز</div>
+              <div>${esc(d.tip)}</div>
+            </div>
+            <div class="flex-between">
+              <div>
+                <div class="muted" style="font-size:.8rem">امتیاز تمرکز امروز</div>
+                <div style="font-size:1.6rem;font-weight:700;color:${scoreColor}">${faNum(d.focus_score)}</div>
+              </div>
+              <div style="text-align:left">
+                <div class="muted" style="font-size:.8rem">هدف هفتگی</div>
+                <div style="font-weight:700">${esc(d.week_total_text)} / ${esc(d.weekly_goal_text)}</div>
+                <div class="bar mt" style="width:160px"><i style="width:${Math.min(100, d.week_goal_pct)}%"></i></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="stat-row">
           ${statCard("مطالعه امروز", d.total_text, "خالص، بدون استپ‌ها", "green")}
           ${statCard("هدف روزانه", "٪" + faNum(d.pct), "هدف: " + d.goal_text, null, d.pct / 100)}
-          ${statCard("جلسه‌های امروز", faNum(d.session_count), d.first_start ? "اولین: " + d.first_start : "هنوز شروع نکردی")}
-          ${statCard("استپ‌های امروز", faNum(d.pause_count), d.pause_text, "orange")}
+          ${statCard("جلسه‌ها", faNum(d.session_count), d.first_start ? "اولین: " + d.first_start : "هنوز شروع نکردی")}
+          ${statCard("استپ‌ها", faNum(d.pause_count), d.pause_text, "orange")}
         </div>
+
         <div class="card mb">
           <h3>خط زمانی امروز <span>سبز: مطالعه · نارنجی: استپ</span></h3>
           <canvas class="timeline" id="timeline" height="84"></canvas>
@@ -86,7 +222,7 @@ const pages = {
         </div>
         <div class="grid-2">
           <div class="card">
-            <h3>۷ روز اخیر <span>هدف: ${esc(d.goal_text)}</span></h3>
+            <h3>۷ روز اخیر <span>هدف روزانه: ${esc(d.goal_text)}</span></h3>
             <canvas class="bar-chart" id="week"></canvas>
           </div>
           <div class="card">
@@ -97,22 +233,25 @@ const pages = {
       </div>`;
     $("#go-start").onclick = () => navigate("start");
     requestAnimationFrame(() => {
+      setRing($("#goal-ring"), Math.min(1, d.pct / 100), d.pct >= 100 ? "var(--green)" : "var(--accent)");
       Charts.timeline($("#timeline"), d.sessions, d.timeline_hours);
       Charts.weekBars($("#week"), d.week, d.goal);
     });
-    $("#sess-list").innerHTML = d.sessions.map(s => `
-      <div class="sess-row">
-        <div>
-          <strong class="color-${s.result_color}">${esc(s.result_text)}</strong>
-          <span class="muted"> · خالص ${esc(s.net)}</span>
-          ${s.pauses ? `<span class="color-orange"> · ${faNum(s.pauses)} استپ</span>` : ""}
-        </div>
-        <div><strong class="color-accent">${esc(s.start)} تا ${esc(s.end)}</strong> · ${esc(s.subject)}</div>
-      </div>`).join("") || `<p class="muted">جلسه‌ای نیست.</p>`;
+    $("#sess-list").innerHTML = d.sessions.length
+      ? d.sessions.map(s => `
+        <div class="sess-row">
+          <div>
+            <strong class="color-${s.result_color}">${esc(s.result_text)}</strong>
+            <span class="muted"> · خالص ${esc(s.net)}</span>
+            ${s.pauses ? `<span class="color-orange"> · ${faNum(s.pauses)} استپ</span>` : ""}
+          </div>
+          <div><strong class="color-accent">${esc(s.start)} تا ${esc(s.end)}</strong> · ${esc(s.subject)}</div>
+        </div>`).join("")
+      : emptyState("امروز جلسه‌ای ثبت نشده — یک جلسه شروع کن", "▶");
     $("#today-plans").innerHTML = d.plans.length
-      ? d.plans.map(planRow).join("")
-      : `<p class="muted">برای امروز برنامه‌ای نچیدی.</p>
-         <button class="btn ghost mt" id="to-plan">برنامه‌ریزی کن</button>`;
+      ? d.plans.map(p => planRow(p)).join("")
+      : `${emptyState("برای امروز برنامه‌ای نچیدی", "▦")}
+         <button class="btn ghost" id="to-plan">برنامه‌ریزی کن</button>`;
     const tp = $("#to-plan"); if (tp) tp.onclick = () => navigate("planner");
     bindPlanStarts();
   },
@@ -120,12 +259,13 @@ const pages = {
   async start() {
     const f = await api.get_start_form(null);
     const mons = f.monitors || [];
+    const favs = new Set(f.favorites || []);
     $("#content").innerHTML = `
       <div class="page-enter">
         <div class="header">
           <div>
             <h2>شروع مطالعه</h2>
-            <div class="sub">درس، زمان، پنجره‌های مجاز و مانیتور را انتخاب کن</div>
+            <div class="sub">درس، زمان، پنجره‌های مجاز و مانیتور را انتخاب کن · Ctrl+Enter</div>
           </div>
         </div>
         <div class="grid-start">
@@ -133,23 +273,25 @@ const pages = {
             <h3>پنجره‌های مجاز <span>چندتا را می‌توانی با هم انتخاب کنی</span></h3>
             <div class="win-list" id="wins"></div>
             <div class="flex-between mt">
-              <span class="muted" style="font-size:.8rem">PDF و در صورت نیاز ChatGPT/Gemini</span>
-              <button class="btn ghost sm" id="refresh-wins">بروزرسانی لیست</button>
+              <span class="muted" style="font-size:.78rem">PDF و در صورت نیاز ChatGPT/Gemini</span>
+              <button class="btn ghost sm" id="refresh-wins">بروزرسانی</button>
             </div>
           </div>
           <div>
             <div class="card mb">
               <h3>چی می‌خونی؟</h3>
               <div class="field"><label>درس / موضوع</label>
-                <input id="subject" value="${esc(f.subject)}" /></div>
+                <input id="subject" value="${esc(f.subject)}" placeholder="مثلاً هوش مصنوعی" /></div>
               <div id="chips"></div>
               <div class="field"><label>مدت (دقیقه)</label>
                 <input id="minutes" type="number" min="5" max="600" step="5" value="${f.default_min}" /></div>
               <div class="field"><label>پومودورو</label>
                 <div class="pomo-presets" id="pomo"></div>
               </div>
-              ${f.plan_id ? `<p class="color-green">این جلسه به برنامه امروزت وصل می‌شود</p>
-                <input type="hidden" id="plan_id" value="${esc(f.plan_id)}" />` : `<input type="hidden" id="plan_id" value="" />`}
+              <div class="field"><label>یادداشت جلسه (اختیاری)</label>
+                <textarea id="notes" placeholder="هدف این جلسه…"></textarea></div>
+              <input type="hidden" id="plan_id" value="${esc(f.plan_id || "")}" />
+              ${f.plan_id ? `<p class="color-green">متصل به برنامه امروز</p>` : ""}
             </div>
             <div class="card">
               <h3>مانیتور</h3>
@@ -158,17 +300,28 @@ const pages = {
                 <input type="checkbox" id="off-others" ${mons.length > 1 ? "checked" : ""} />
                 بقیه مانیتورها خاموش / سیاه شوند
               </label>
-              <p class="muted" style="font-size:.78rem;margin-top:6px">اگر مانیتور اصلی را انتخاب کنی، بقیه واقعاً خاموش می‌شوند؛ وگرنه سیاه می‌شوند.</p>
-              <button class="btn ghost sm mt" id="id-mons">نشان بده کدام کدام است</button>
+              <button class="btn ghost sm mt" id="id-mons">شناسایی مانیتورها</button>
             </div>
           </div>
         </div>
         <button class="btn success block mt" id="lock-start">قفل کن و شروع کن</button>
       </div>`;
     renderWins(f.windows || []);
-    $("#chips").innerHTML = (f.subjects || []).slice(0, 8).map(s =>
-      `<button class="chip" data-s="${esc(s)}">${esc(s)}</button>`).join("");
-    $$("#chips .chip").forEach(c => c.onclick = () => $("#subject").value = c.dataset.s);
+    const subjects = [...new Set([...(f.favorites || []), ...(f.subjects || [])])].slice(0, 10);
+    $("#chips").innerHTML = subjects.map(s =>
+      `<button class="chip ${favs.has(s) ? "fav" : ""}" data-s="${esc(s)}" data-fav="${favs.has(s) ? 1 : 0}">
+        ${favs.has(s) ? "★ " : ""}${esc(s)}
+      </button>`).join("");
+    $$("#chips .chip").forEach(c => {
+      c.onclick = e => {
+        if (e.detail === 2 || e.shiftKey) {
+          api.toggle_favorite(c.dataset.s).then(() => navigate("start"));
+          return;
+        }
+        $("#subject").value = c.dataset.s;
+      };
+      c.title = "کلیک: انتخاب · Shift+کلیک: علاقه‌مندی";
+    });
     const pomo = f.pomodoro || { work: 25, break: 5 };
     $("#pomo").innerHTML = [
       ["classic", "۲۵ / ۵", 25],
@@ -189,14 +342,16 @@ const pages = {
         مانیتور ${faNum(i + 1)}${m.primary ? " (اصلی)" : ""} — ${faNum(r - l)}×${faNum(b - t)}
       </label>`;
     }).join("") || `<p class="muted">مانیتوری پیدا نشد</p>`;
-    $("#refresh-wins").onclick = async () => renderWins(await api.list_windows());
+    $("#refresh-wins").onclick = async () => {
+      renderWins(await api.list_windows());
+      toast("لیست پنجره‌ها بروز شد");
+    };
     $("#id-mons").onclick = () => api.identify_monitors();
     $("#lock-start").onclick = startLock;
   },
 
   async planner() {
-    const day = state.planDay;
-    const p = await api.get_planner(day);
+    const p = await api.get_planner(state.planDay);
     state.planDay = p.selected;
     $("#content").innerHTML = `
       <div class="page-enter">
@@ -228,7 +383,7 @@ const pages = {
           <div id="p-chips" class="mt"></div>
           <p class="color-red" id="p-err"></p>
           <div id="p-list" class="mt"></div>
-          ${p.plans.length ? `<button class="btn ghost sm mt" id="p-copy">کپی این برنامه به فردا</button>` : `<p class="muted">هنوز چیزی برای این روز نچیدی.</p>`}
+          ${p.plans.length ? `<button class="btn ghost sm mt" id="p-copy">کپی این برنامه به فردا</button>` : emptyState("هنوز چیزی برای این روز نچیدی", "▦")}
         </div>
       </div>`;
     $("#strip").innerHTML = p.days.map(d => `
@@ -251,27 +406,44 @@ const pages = {
     $("#p-chips").innerHTML = (p.subjects || []).slice(0, 8).map(s =>
       `<button class="chip" data-s="${esc(s)}">${esc(s)}</button>`).join("");
     $$("#p-chips .chip").forEach(c => c.onclick = () => $("#p-subj").value = c.dataset.s);
-    $("#p-list").innerHTML = p.plans.map(planRow).join("");
+    $("#p-list").innerHTML = p.plans.map(x => planRow(x, true)).join("");
     bindPlanStarts();
     $$("[data-del-plan]").forEach(b => b.onclick = async () => {
-      if (confirm("از برنامه حذف شود؟")) {
-        await api.delete_plan(b.dataset.delPlan);
-        navigate("planner");
-      }
+      if (!(await confirmModal("حذف برنامه", "این مورد از برنامه حذف شود؟"))) return;
+      await api.delete_plan(b.dataset.delPlan);
+      toast("حذف شد — Ctrl+Z برای بازگردانی");
+      navigate("planner");
+    });
+    $$("[data-edit-plan]").forEach(b => b.onclick = () => {
+      const plan = p.plans.find(x => x.id === b.dataset.editPlan);
+      if (!plan) return;
+      $("#p-subj").value = plan.subject;
+      $("#p-time").value = plan.time;
+      $("#p-min").value = plan.minutes;
+      $("#p-add").textContent = "ذخیره ویرایش";
+      $("#p-add").dataset.editId = plan.id;
     });
     $("#p-add").onclick = async () => {
-      const res = await api.add_plan({
-        date: p.selected,
+      const editId = $("#p-add").dataset.editId;
+      const payload = {
         subject: $("#p-subj").value,
         time: $("#p-time").value,
         minutes: $("#p-min").value,
-      });
+      };
+      let res;
+      if (editId) {
+        res = await api.edit_plan({ id: editId, ...payload });
+      } else {
+        res = await api.add_plan({ date: p.selected, ...payload });
+      }
       if (!res.ok) { $("#p-err").textContent = res.error; return; }
+      toast(editId ? "برنامه ویرایش شد" : "به برنامه اضافه شد");
       navigate("planner");
     };
     const copy = $("#p-copy");
     if (copy) copy.onclick = async () => {
       const r = await api.copy_plan_to_tomorrow(p.selected);
+      toast("کپی شد به فردا");
       state.planDay = r.next; navigate("planner");
     };
   },
@@ -286,15 +458,29 @@ const pages = {
           ${statCard("۷ روز اخیر", h.week_text, "میانگین روزانه " + h.avg_text)}
           ${statCard("روزهای پشت‌سرهم", faNum(h.streak) + " روز", "هر روز حداقل یک جلسه", "orange")}
         </div>
+        <div class="card mb">
+          <div class="search-bar">
+            <input class="search-input" id="hist-q" placeholder="جستجو در درس، یادداشت، دلیل استپ…" />
+            <button class="btn ghost" id="hist-search">جستجو</button>
+          </div>
+          <div id="search-results"></div>
+        </div>
         <div class="grid-2">
           <div class="card">
             <h3 id="day-title">یک روز را انتخاب کن</h3>
             <div class="flex-between mb">
-              <button class="btn danger sm" id="del-sess">حذف جلسه انتخاب‌شده</button>
+              <button class="btn danger sm" id="del-sess">حذف جلسه</button>
             </div>
             <table class="table" id="sess-table"><thead><tr>
               <th>وضعیت</th><th>استپ</th><th>خالص</th><th class="right">درس</th><th>بازه</th>
             </tr></thead><tbody></tbody></table>
+            <div id="notes-panel" class="notes-box hidden">
+              <div class="field" style="margin:0">
+                <label>یادداشت جلسه</label>
+                <textarea id="sess-notes"></textarea>
+              </div>
+              <button class="btn primary sm mt" id="save-notes">ذخیره یادداشت</button>
+            </div>
             <h3 class="mt" id="pause-title">استپ‌ها</h3>
             <table class="table" id="pause-table"><thead><tr>
               <th>از زمان کم شد</th><th class="right">دلیل</th><th>مدت</th><th>از تا</th>
@@ -308,18 +494,41 @@ const pages = {
               ${h.days.map(d => `<tr data-iso="${d.iso}">
                 <td>${faNum(d.pauses)}</td><td>${faNum(d.count)}</td>
                 <td>${esc(d.net_text)}</td><td class="right">${esc(d.label)}</td>
-              </tr>`).join("") || `<tr><td colspan="4" class="muted">هنوز جلسه‌ای نیست</td></tr>`}
+              </tr>`).join("") || `<tr><td colspan="4">${emptyState("هنوز جلسه‌ای نیست")}</td></tr>`}
             </tbody></table>
           </div>
         </div>
       </div>`;
+
     let selectedSess = null;
-    const loadDay = async iso => {
+    let dayCache = null;
+
+    const runSearch = async () => {
+      const q = $("#hist-q").value.trim();
+      if (!q) { $("#search-results").innerHTML = ""; return; }
+      const r = await api.search_history(q);
+      $("#search-results").innerHTML = r.sessions.length
+        ? r.sessions.map(s => `
+          <div class="sess-row" data-jump="${s.date}" data-sid="${s.id}">
+            <div>
+              <strong class="color-${s.result_color}">${esc(s.result_text)}</strong>
+              <span class="muted"> · ${esc(s.net_text)}</span>
+              ${s.notes ? `<div class="muted" style="font-size:.78rem">${esc(s.notes)}</div>` : ""}
+            </div>
+            <div><strong>${esc(s.subject)}</strong><div class="muted">${esc(s.date_j)} · ${esc(s.range)}</div></div>
+          </div>`).join("")
+        : emptyState("نتیجه‌ای پیدا نشد", "⌕");
+      $$("#search-results [data-jump]").forEach(row => row.onclick = () => loadDay(row.dataset.jump, row.dataset.sid));
+    };
+    $("#hist-search").onclick = runSearch;
+    $("#hist-q").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
+
+    const loadDay = async (iso, preferSid = null) => {
       state.histDay = iso;
       $$("#days-table tr").forEach(r => r.classList.toggle("active", r.dataset.iso === iso));
-      const det = await api.get_day_detail(iso);
-      $("#day-title").textContent = det.title;
-      $("#sess-table tbody").innerHTML = det.sessions.map(s => `
+      dayCache = await api.get_day_detail(iso);
+      $("#day-title").textContent = dayCache.title;
+      $("#sess-table tbody").innerHTML = dayCache.sessions.map(s => `
         <tr data-id="${s.id}">
           <td class="color-${s.result_color}">${esc(s.result_text)}</td>
           <td>${faNum(s.pauses_count)}</td>
@@ -328,7 +537,7 @@ const pages = {
           <td>${esc(s.range)}</td>
         </tr>`).join("");
       const fillPauses = (sid) => {
-        const list = sid ? det.sessions.filter(s => s.id === sid) : det.sessions;
+        const list = sid ? dayCache.sessions.filter(s => s.id === sid) : dayCache.sessions;
         const rows = [];
         list.forEach(s => s.pauses.forEach(p => rows.push(p)));
         $("#pause-title").textContent = sid && list[0]
@@ -338,25 +547,41 @@ const pages = {
           <td>${esc(p.len)}</td><td>${esc(p.range)}</td></tr>`).join("") ||
           `<tr><td colspan="4" class="muted">استپی نیست</td></tr>`;
       };
+      const selectSess = (sid) => {
+        selectedSess = sid;
+        $$("#sess-table tr").forEach(x => x.classList.toggle("active", x.dataset.id === sid));
+        fillPauses(sid);
+        const s = dayCache.sessions.find(x => x.id === sid);
+        if (s) {
+          $("#notes-panel").classList.remove("hidden");
+          $("#sess-notes").value = s.notes || "";
+          $("#save-notes").dataset.sid = sid;
+        }
+      };
       fillPauses(null);
-      $$("#sess-table tr[data-id]").forEach(r => r.onclick = () => {
-        $$("#sess-table tr").forEach(x => x.classList.remove("active"));
-        r.classList.add("active");
-        selectedSess = r.dataset.id;
-        fillPauses(selectedSess);
-      });
+      $("#notes-panel").classList.add("hidden");
+      $$("#sess-table tr[data-id]").forEach(r => r.onclick = () => selectSess(r.dataset.id));
+      if (preferSid) selectSess(preferSid);
     };
+
     $$("#days-table tr[data-iso]").forEach(r => r.onclick = () => loadDay(r.dataset.iso));
     if (h.days.length) {
       const first = state.histDay && h.days.some(d => d.iso === state.histDay)
         ? state.histDay : h.days[0].iso;
       loadDay(first);
     }
+    $("#save-notes").onclick = async () => {
+      const sid = $("#save-notes").dataset.sid;
+      const r = await api.update_session_notes(sid, $("#sess-notes").value);
+      if (r.ok) toast("یادداشت ذخیره شد");
+      else toast("خطا در ذخیره", "err");
+    };
     $("#del-sess").onclick = async () => {
-      if (!selectedSess) return showModal("Study Lock", "اول یک جلسه انتخاب کن.");
-      if (!confirm("این جلسه برای همیشه حذف شود؟")) return;
+      if (!selectedSess) return toast("اول یک جلسه انتخاب کن", "err");
+      if (!(await confirmModal("حذف جلسه", "این جلسه برای همیشه حذف شود؟"))) return;
       const r = await api.delete_session(selectedSess);
-      if (!r.ok) return showModal("Study Lock", r.error || "خطا");
+      if (!r.ok) return toast(r.error || "خطا", "err");
+      toast("حذف شد — Ctrl+Z برای بازگردانی");
       navigate("history");
     };
   },
@@ -386,7 +611,7 @@ const pages = {
                   <div title="${esc(x.name)}">${esc(x.name.length > 14 ? x.name.slice(0, 13) + "…" : x.name)}</div>
                   <div class="track"><div class="fill" style="width:${(x.seconds / maxSub) * 100}%"></div></div>
                   <div class="muted">${esc(x.text)}</div>
-                </div>`).join("") || `<p class="muted">داده‌ای نیست</p>`}
+                </div>`).join("") || emptyState("داده‌ای نیست")}
             </div>
           </div>
         </div>
@@ -398,11 +623,8 @@ const pages = {
     requestAnimationFrame(() => {
       const todayIso = new Date().toISOString().slice(0, 10);
       Charts.weekBars($("#week2"), s.weekly.map(d => ({
-        label: d.label,
-        jshort: d.jshort,
-        seconds: d.seconds,
-        text: formatShort(d.seconds),
-        is_today: d.iso === todayIso,
+        label: d.label, jshort: d.jshort, seconds: d.seconds,
+        text: formatShort(d.seconds), is_today: d.iso === todayIso,
       })), s.goal);
     });
     const goal = s.goal || 1;
@@ -427,6 +649,8 @@ const pages = {
           <h3>عمومی</h3>
           <div class="field"><label>هدف مطالعه روزانه (دقیقه)</label>
             <input id="s-goal" type="number" value="${st.goal}" min="10" max="960" step="10" /></div>
+          <div class="field"><label>هدف هفتگی (دقیقه)</label>
+            <input id="s-wgoal" type="number" value="${st.weekly_goal || 900}" min="30" max="6000" step="30" /></div>
           <div class="field"><label>مدت پیش‌فرض هر جلسه (دقیقه)</label>
             <input id="s-def" type="number" value="${st.default_min}" min="5" max="600" step="5" /></div>
           <div class="field"><label>جمله لغو قفل (انگلیسی)</label>
@@ -437,6 +661,8 @@ const pages = {
             <input type="checkbox" id="s-sound" ${st.sound_enabled !== false ? "checked" : ""} /></div>
           <div class="toggle"><span>یادآوری برنامه امروز</span>
             <input type="checkbox" id="s-rem" ${st.reminders !== false ? "checked" : ""} /></div>
+          <div class="toggle"><span>استراحت خودکار بعد از تکمیل جلسه</span>
+            <input type="checkbox" id="s-break" ${st.auto_break !== false ? "checked" : ""} /></div>
           <div class="field"><label>چند دقیقه قبل از برنامه یادآوری شود</label>
             <input id="s-rem-min" type="number" value="${st.reminder_minutes || 5}" min="1" max="60" /></div>
           <h3 class="mt">پومودورو</h3>
@@ -474,11 +700,13 @@ const pages = {
     $("#s-save").onclick = async () => {
       const payload = {
         goal: $("#s-goal").value,
+        weekly_goal: $("#s-wgoal").value,
         default_min: $("#s-def").value,
         exit_phrase: $("#s-phrase").value,
         theme: $("#s-theme").checked ? "light" : "dark",
         sound_enabled: $("#s-sound").checked,
         reminders: $("#s-rem").checked,
+        auto_break: $("#s-break").checked,
         reminder_minutes: $("#s-rem-min").value,
         pomodoro: {
           work: +$("#s-pw").value,
@@ -492,28 +720,25 @@ const pages = {
       applyTheme(r.settings.theme);
       $("#s-msg").className = "color-green";
       $("#s-msg").textContent = "ذخیره شد";
+      toast("تنظیمات ذخیره شد");
     };
     const saveExport = async (getter) => {
       const r = await getter();
       const out = await api.save_export_dialog({ content: r.content, filename: r.filename });
-      showModal("Study Lock", out.ok ? "ذخیره شد:\n" + out.path : (out.error || "لغو شد"));
+      if (out.ok) toast("ذخیره شد");
+      else toast(out.error || "لغو شد", "err");
     };
     $("#ex-json").onclick = () => saveExport(() => api.export_json());
     $("#ex-csv").onclick = () => saveExport(() => api.export_sessions_csv());
     $("#ex-pause").onclick = () => saveExport(() => api.export_pauses_csv());
     $("#im-json").onclick = async () => {
       const r = await api.import_json_dialog();
-      showModal("Study Lock", r.ok ? "داده با موفقیت وارد شد." : (r.error || "خطا"));
+      if (r.ok) { toast("داده وارد شد"); navigate("dashboard"); }
+      else toast(r.error || "خطا", "err");
     };
     $("#open-data").onclick = () => api.open_data_folder();
   },
 };
-
-function formatShort(sec) {
-  const m = Math.floor(Math.max(0, sec) / 60);
-  const h = Math.floor(m / 60), mm = m % 60;
-  return faNum(`${h}:${String(mm).padStart(2, "0")}`);
-}
 
 function statCard(label, value, sub, color, progress) {
   return `<div class="card stat">
@@ -524,10 +749,11 @@ function statCard(label, value, sub, color, progress) {
   </div>`;
 }
 
-function planRow(p) {
+function planRow(p, editable = false) {
   return `<div class="plan-row">
     <div class="flex">
       ${p.done ? "" : `<button class="btn success sm" data-start-plan="${p.id}">شروع</button>`}
+      ${editable ? `<button class="btn ghost sm" data-edit-plan="${p.id}">ویرایش</button>` : ""}
       <button class="btn danger sm" data-del-plan="${p.id}">حذف</button>
     </div>
     <div style="text-align:right">
@@ -540,8 +766,6 @@ function planRow(p) {
 function bindPlanStarts() {
   $$("[data-start-plan]").forEach(b => b.onclick = async () => {
     const f = await api.get_start_form(b.dataset.startPlan);
-    state._prefill = f;
-    // navigate to start then apply prefill
     await pages.start();
     $("#subject").value = f.subject || "";
     $("#minutes").value = f.default_min;
@@ -554,14 +778,13 @@ function bindPlanStarts() {
 function renderWins(windows) {
   const box = $("#wins");
   if (!box) return;
-  box.innerHTML = windows.map((w, i) => {
-    const sel = /pdf/i.test(w.title) ? "selected" : "";
-    const checked = sel ? "checked" : "";
-    return `<button type="button" class="win-item ${sel}" data-i="${i}">
-      <input type="checkbox" ${checked} data-hwnd="${w.hwnd}" data-title="${esc(w.title)}" />
+  box.innerHTML = windows.map((w) => {
+    const sel = /pdf/i.test(w.title);
+    return `<button type="button" class="win-item ${sel ? "selected" : ""}">
+      <input type="checkbox" ${sel ? "checked" : ""} data-hwnd="${w.hwnd}" data-title="${esc(w.title)}" />
       <span>${esc(w.title)}</span>
     </button>`;
-  }).join("") || `<p class="muted">پنجره‌ای پیدا نشد</p>`;
+  }).join("") || emptyState("پنجره‌ای پیدا نشد — بروزرسانی را بزن", "▭");
   $$(".win-item", box).forEach(item => {
     item.onclick = e => {
       if (e.target.tagName === "INPUT") {
@@ -580,24 +803,25 @@ async function startLock() {
     hwnd: +cb.dataset.hwnd,
     title: cb.dataset.title,
   }));
+  if (!windows.length) return toast("حداقل یک پنجره انتخاب کن", "err");
   const mon = $("input[name=mon]:checked");
   const res = await api.start_session({
     subject: $("#subject").value,
     minutes: +$("#minutes").value,
     windows,
     mon_index: mon ? +mon.value : 0,
-    turn_off_others: $("#off-others").checked,
+    turn_off_others: $("#off-others")?.checked,
     plan_id: $("#plan_id").value || null,
+    notes: $("#notes")?.value || "",
   });
-  if (!res.ok) return showModal("Study Lock", res.error || "خطا");
+  if (!res.ok) return toast(res.error || "خطا", "err");
   showTimer(res.session);
 }
 
-/* ---------- timer UI ---------- */
+/* ---------- timer ---------- */
 function showTimer(s) {
   $("#app").classList.add("hidden");
-  const t = $("#timer");
-  t.classList.remove("hidden");
+  $("#timer").classList.remove("hidden");
   lockUI.pauseForm = false;
   renderTimer(s);
 }
@@ -611,23 +835,22 @@ function renderTimer(s) {
   if (!s) return;
   const rem = Math.max(0, s.remaining | 0);
   const h = Math.floor(rem / 3600), m = Math.floor((rem % 3600) / 60), sec = rem % 60;
-  const clock = h > 0
-    ? `${pad(h)}:${pad(m)}:${pad(sec)}`
-    : `${pad(m)}:${pad(sec)}`;
+  const clock = h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
   const frac = s.total ? (1 - rem / s.total) : 0;
   const pauseLeft = Math.max(0, s.pause_left | 0);
   const pm = Math.floor(pauseLeft / 60), ps = pauseLeft % 60;
+  const color = s.paused ? "var(--orange)" : "var(--green)";
 
   let pauseHtml = "";
   if (s.paused) {
     pauseHtml = `<div class="pause-box">
-      <div class="color-orange" style="font-weight:700">استپ · برگشت خودکار تا ${faNum(pad(pm) + ":" + pad(ps))}</div>
+      <div class="color-orange" style="font-weight:700">استپ · برگشت تا ${faNum(pad(pm) + ":" + pad(ps))}</div>
       <div class="muted" style="margin:6px 0">${esc(s.pause_reason)}</div>
-      <button class="btn success block" id="t-resume">همین الان ادامه بده</button>
+      <button class="btn success block" id="t-resume">ادامه بده</button>
     </div>`;
   } else if (lockUI.pauseForm) {
     pauseHtml = `<div class="pause-box">
-      <div class="field"><label>دلیل استپ</label><input id="t-reason" /></div>
+      <div class="field"><label>دلیل استپ</label><input id="t-reason" autofocus /></div>
       <div class="field"><label>دقیقه (۱ تا ۱۰)</label>
         <input id="t-pmin" type="number" min="1" max="10" value="5" /></div>
       <label class="flex" style="gap:8px;margin-bottom:8px">
@@ -643,8 +866,13 @@ function renderTimer(s) {
 
   $("#timer").innerHTML = `
     <div class="subject">${esc(s.subject)}</div>
-    <div class="clock ${s.paused ? "warn" : ""}" id="t-clock">${clock}</div>
-    <div class="timer-progress"><i style="width:${Math.min(100, frac * 100)}%;background:${s.paused ? "var(--orange)" : "var(--green)"}"></i></div>
+    <div class="timer-ring-wrap">
+      <svg viewBox="0 0 120 120" class="ring">
+        <circle cx="60" cy="60" r="52" class="ring-bg"></circle>
+        <circle cx="60" cy="60" r="52" class="ring-fg" id="t-ring"></circle>
+      </svg>
+      <div class="score-center clock ${s.paused ? "warn" : ""}" id="t-clock" style="font-size:1.35rem;color:${color}">${clock}</div>
+    </div>
     <div class="timer-wins">
       ${(s.windows || []).map(w => {
         const title = w.title.length > 36 ? w.title.slice(0, 34) + "…" : w.title;
@@ -662,6 +890,7 @@ function renderTimer(s) {
       <input id="t-exit" style="direction:ltr" autocomplete="off" />
     </div>`;
 
+  setRing($("#t-ring"), frac, color);
   $$("[data-sw]").forEach(b => b.onclick = () => api.lock_switch(+b.dataset.sw));
   const shot = $("#t-shot"); if (shot) shot.onclick = () => api.lock_screenshot();
   const pause = $("#t-pause"); if (pause) pause.onclick = () => { lockUI.pauseForm = true; renderTimer(s); };
@@ -681,34 +910,22 @@ function renderTimer(s) {
     renderTimer(r.state);
   };
   const exit = $("#t-exit");
-  if (exit) exit.addEventListener("input", async () => {
-    const r = await api.lock_check_exit(exit.value);
-    // finish handled by callback
-  });
+  if (exit) exit.addEventListener("input", () => api.lock_check_exit(exit.value));
 }
 
 function pad(n) { return String(n).padStart(2, "0"); }
 
 function onLockTick(s) {
   if (!$("#timer") || $("#timer").classList.contains("hidden")) return;
-  // soft update clock without killing focus on inputs
-  if (document.activeElement && ["t-exit", "t-reason", "t-pmin"].includes(document.activeElement.id)) {
-    const rem = Math.max(0, s.remaining | 0);
-    const h = Math.floor(rem / 3600), m = Math.floor((rem % 3600) / 60), sec = rem % 60;
-    const clock = h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
-    const el = $("#t-clock");
-    if (el) {
-      el.textContent = clock;
-      el.classList.toggle("warn", !!s.paused);
-    }
-    return;
-  }
-  // if pause form open and not paused yet, keep form
-  if (lockUI.pauseForm && !s.paused) {
+  const active = document.activeElement;
+  const keepForm = active && ["t-exit", "t-reason", "t-pmin"].includes(active.id);
+  if (keepForm || (lockUI.pauseForm && !s.paused)) {
     const rem = Math.max(0, s.remaining | 0);
     const h = Math.floor(rem / 3600), m = Math.floor((rem % 3600) / 60), sec = rem % 60;
     const el = $("#t-clock");
     if (el) el.textContent = h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+    const frac = s.total ? (1 - rem / s.total) : 0;
+    setRing($("#t-ring"), frac, s.paused ? "var(--orange)" : "var(--green)");
     return;
   }
   renderTimer(s);
@@ -716,12 +933,57 @@ function onLockTick(s) {
 
 function onLockFinished(payload) {
   hideTimer();
+  const actions = [
+    { label: "باشه", primary: true, onClick: () => navigate("dashboard") },
+  ];
+  if (payload.offer_break) {
+    actions.unshift({
+      label: `استراحت ${faNum(payload.break_min)} دقیقه‌ای`,
+      onClick: () => startBreak(payload.break_min),
+    });
+  }
+  if (payload.session_id) {
+    actions.push({
+      label: "افزودن یادداشت",
+      onClick: () => {
+        navigate("history");
+        setTimeout(() => toast("جلسه را انتخاب کن و یادداشت بنویس"), 400);
+      },
+    });
+  }
   showModal("Study Lock",
-    `${payload.msg}\n\nدرس: ${payload.subject}\nمطالعه خالص: ${payload.net_text}\nاستپ‌ها: ${faNum(payload.pauses)}`);
-  navigate("dashboard");
+    `${payload.msg}\n\nدرس: ${payload.subject}\nمطالعه خالص: ${payload.net_text}\nاستپ‌ها: ${faNum(payload.pauses)}`,
+    actions);
+}
+
+function startBreak(minutes) {
+  skipBreak();
+  const total = Math.max(1, minutes) * 60;
+  let left = total;
+  $("#break-overlay").classList.remove("hidden");
+  const tick = () => {
+    const m = Math.floor(left / 60), s = left % 60;
+    $("#break-clock").textContent = `${pad(m)}:${pad(s)}`;
+    setRing($("#break-ring"), 1 - left / total, "var(--green)");
+    if (left <= 0) {
+      skipBreak();
+      toast("استراحت تمام شد — آماده‌ای؟");
+      navigate("start");
+      return;
+    }
+    left -= 1;
+    breakTimer = setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+function skipBreak() {
+  if (breakTimer) clearTimeout(breakTimer);
+  breakTimer = null;
+  $("#break-overlay").classList.add("hidden");
 }
 
 ready().catch(err => {
   console.error(err);
-  $("#content").innerHTML = `<div class="card"><p class="color-red">خطا در راه‌اندازی: ${esc(err.message || err)}</p></div>`;
+  $("#content").innerHTML = `<div class="card"><p class="color-red">خطا: ${esc(err.message || err)}</p></div>`;
 });
