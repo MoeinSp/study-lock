@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Study Lock</title>
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Main shell -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div>
+          <h1>Study Lock</h1>
+          <p>تمرکز، برنامه، پیشرفت</p>
+        </div>
+      </div>
+      <nav class="nav">
+        <button data-page="dashboard" class="nav-btn active">داشبورد</button>
+        <button data-page="start" class="nav-btn">شروع مطالعه</button>
+        <button data-page="planner" class="nav-btn">برنامه‌ریزی</button>
+        <button data-page="history" class="nav-btn">تاریخچه</button>
+        <button data-page="stats" class="nav-btn">آمار</button>
+        <button data-page="settings" class="nav-btn">تنظیمات</button>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="today-j"></span>
+      </div>
+    </aside>
+    <main class="content" id="content"></main>
+  </div>
+
+  <!-- Lock / timer overlay mode -->
+  <div id="timer" class="timer-shell hidden"></div>
+
+  <!-- Modal -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modal-title"></h3>
+      <p id="modal-body"></p>
+      <button id="modal-ok" class="btn primary">باشه</button>
+    </div>
+  </div>
+
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+ "sessions": [],
+ "plans": [],
+ "settings": {
+  "goal": 180,
+  "default_min": 45,
+  "exit_phrase": "I give up and stop studying",
+  "theme": "dark",
+  "sound_enabled": true,
+  "reminders": true,
+  "reminder_minutes": 5,
+  "pomodoro": {"work": 25, "break": 5, "mode": "classic"}
+ },
+ "reminded": []
+}
