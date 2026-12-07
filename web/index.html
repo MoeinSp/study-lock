@@ -9,16 +9,16 @@
 <body>
   <div class="shell">
     <header class="titlebar" id="titlebar">
-      <div class="titlebar-drag">
+      <div class="titlebar-drag pywebview-drag-region">
         <div class="titlebar-brand">
           <span class="titlebar-dot" aria-hidden="true"></span>
           <span>Study Lock</span>
         </div>
       </div>
-      <div class="window-controls">
-        <button type="button" class="win-btn" id="win-min" title="کوچک کردن" aria-label="minimize">─</button>
-        <button type="button" class="win-btn" id="win-max" title="بزرگ کردن" aria-label="maximize">□</button>
-        <button type="button" class="win-btn win-close" id="win-close" title="بستن" aria-label="close">×</button>
+      <div class="window-controls" id="window-controls">
+        <button type="button" class="win-btn" id="win-min" data-win="min" title="کوچک کردن" aria-label="minimize">─</button>
+        <button type="button" class="win-btn" id="win-max" data-win="max" title="بزرگ کردن" aria-label="maximize">□</button>
+        <button type="button" class="win-btn win-close" id="win-close" data-win="close" title="بستن" aria-label="close">×</button>
       </div>
     </header>
 

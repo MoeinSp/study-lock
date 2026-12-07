@@ -98,8 +98,7 @@ input, textarea, select { user-select: text; }
   display: flex;
   align-items: center;
   padding-inline: 14px;
-  -webkit-app-region: drag;
-  app-region: drag;
+  /* pywebview uses .pywebview-drag-region — avoid -webkit-app-region (blocks clicks) */
 }
 .titlebar-brand {
   display: flex;
@@ -116,8 +115,9 @@ input, textarea, select { user-select: text; }
 }
 .window-controls {
   display: flex;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
+  position: relative;
+  z-index: 100;
+  pointer-events: auto;
 }
 .win-btn {
   width: 48px;
@@ -128,6 +128,10 @@ input, textarea, select { user-select: text; }
   font-size: 12px;
   line-height: 1;
   transition: background .12s ease, color .12s ease;
+  pointer-events: auto;
+  cursor: pointer;
+  position: relative;
+  z-index: 101;
 }
 .win-btn:hover { background: var(--panel-2); color: var(--text); }
 .win-close:hover { background: #e5484d; color: #fff; }

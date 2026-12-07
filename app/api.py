@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """پل API بین فرانت وب و بک‌اند پایتون."""
+import ctypes
 import datetime as dt
 import json
 import os
@@ -39,19 +40,53 @@ class Api:
         self._main_geom = None
         self._timer_mode = False
         self._reminder_started = False
+        # Prevent pywebview from recursively exposing nested objects
+        # (that breaks JS bridge → methods like get_bootstrap become missing).
+        self.store._serializable = False
+        self.lock._serializable = False
 
     def set_window(self, window):
         self.window = window
         self._maximized = False
+        try:
+            self.window._serializable = False
+        except Exception:
+            pass
         self._start_reminder_loop()
 
     # ---------- window chrome ----------
+    def _hwnd(self):
+        """Native WinForms HWND for reliable window commands from JS API thread."""
+        try:
+            from webview.platforms.winforms import BrowserView
+            uid = getattr(self.window, "uid", None)
+            form = BrowserView.instances.get(uid) if uid is not None else None
+            if form is None and BrowserView.instances:
+                form = next(iter(BrowserView.instances.values()))
+            if form is not None:
+                return int(form.Handle.ToInt32())
+        except Exception:
+            pass
+        return 0
+
     def window_minimize(self):
+        hwnd = self._hwnd()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+            return {"ok": True}
         if self.window:
             self.window.minimize()
-        return {"ok": True}
+            return {"ok": True}
+        return {"ok": False}
 
     def window_toggle_maximize(self):
+        hwnd = self._hwnd()
+        if hwnd:
+            # 1=SW_SHOWNORMAL? use IsZoomed
+            maximized = bool(ctypes.windll.user32.IsZoomed(hwnd))
+            ctypes.windll.user32.ShowWindow(hwnd, 9 if maximized else 3)  # RESTORE / MAXIMIZE
+            self._maximized = not maximized
+            return {"ok": True, "maximized": self._maximized}
         if not self.window:
             return {"ok": False}
         try:
@@ -62,15 +97,17 @@ class Api:
                 self.window.maximize()
                 self._maximized = True
         except Exception:
-            try:
-                self.window.toggle_fullscreen()
-            except Exception:
-                pass
+            pass
         return {"ok": True, "maximized": self._maximized}
 
     def window_close(self):
         if self.lock.active:
             return {"ok": False, "error": "تا پایان جلسه قفل نمی‌شود بست"}
+        hwnd = self._hwnd()
+        if hwnd:
+            # WM_CLOSE so FormClosing hook still runs
+            ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)
+            return {"ok": True}
         if self.window:
             self.window.destroy()
         return {"ok": True}

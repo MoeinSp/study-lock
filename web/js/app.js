@@ -12,13 +12,51 @@ let state = {
 let lockUI = { pauseForm: false };
 let breakTimer = null;
 
+async function winCtrl(action) {
+  const a = window.pywebview?.api || api;
+  if (!a) return;
+  try {
+    if (action === "min") await a.window_minimize();
+    else if (action === "max") await a.window_toggle_maximize();
+    else if (action === "close") {
+      const r = await a.window_close();
+      if (r && r.ok === false) toast(r.error || "الان نمی‌شود بست", "err");
+    }
+  } catch (err) {
+    console.error("winCtrl", action, err);
+    toast("خطا در کنترل پنجره", "err");
+  }
+}
+
+function bindWindowControls() {
+  const box = $("#window-controls");
+  if (!box || box.dataset.bound) return;
+  box.dataset.bound = "1";
+  // use mousedown so nothing steals the click; stop drag handlers
+  box.addEventListener("mousedown", e => {
+    const btn = e.target.closest("[data-win]");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  box.addEventListener("click", e => {
+    const btn = e.target.closest("[data-win]");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    winCtrl(btn.dataset.win);
+  });
+}
+
 async function ready() {
+  bindWindowControls();
   await new Promise(r => {
     if (window.pywebview?.api) return r();
     window.addEventListener("pywebviewready", r);
     setTimeout(r, 800);
   });
   api = window.pywebview?.api;
+  bindWindowControls();
   if (!api) {
     $("#content").innerHTML = emptyState("اپ را با StudyLock.exe یا run.bat اجرا کن", "⚠");
     return;
@@ -32,12 +70,6 @@ async function ready() {
   $("#theme-toggle").onclick = toggleThemeQuick;
   $("#undo-btn").onclick = doUndo;
   $("#break-skip").onclick = skipBreak;
-  $("#win-min").onclick = () => api.window_minimize();
-  $("#win-max").onclick = () => api.window_toggle_maximize();
-  $("#win-close").onclick = async () => {
-    const r = await api.window_close();
-    if (!r.ok) toast(r.error || "الان نمی‌شود بست", "err");
-  };
   bindShortcuts();
 
   window.__lockTick = onLockTick;
